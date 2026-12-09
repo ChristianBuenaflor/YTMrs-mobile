@@ -519,7 +519,11 @@ fn forget_sidebar_w(app: &App) {
 
 /// The rail's width in this theme.
 pub fn rail_w(app: &App) -> f32 {
-    app.look().app.nav_item.rail_px.max(60.0).max(super::titlebar::rail_min())
+    if cfg!(target_os = "android") {
+        0.0
+    } else {
+        app.look().app.nav_item.rail_px.max(60.0).max(super::titlebar::rail_min())
+    }
 }
 
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
@@ -1210,6 +1214,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             brand(app, ui);
         }
         ui.add_space(12.0);
+
+        if cfg!(target_os = "android") {
+            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
+            sidebar_button(app, ui, r, resp);
+        }
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
