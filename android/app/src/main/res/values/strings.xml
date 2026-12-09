@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">ytm-rs Mobile</string>
+    <string name="app_subtitle">Unofficial music web player</string>
+    <string name="open_browser">Open browser</string>
+    <string name="open_browser_description">Open YouTube Music in your browser</string>
+    <string name="load_error_title">YouTube Music didn’t load</string>
+    <string name="load_error_detail">Check your connection, then try again.</string>
+    <string name="retry">Try again</string>
+    <string name="no_browser">No browser is available.</string>
+</resources>

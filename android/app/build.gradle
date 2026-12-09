@@ -1,0 +1,92 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.ytmrs.mobile'
+    compileSdk 36
+    ndkVersion '27.1.12297006'
+
+    defaultConfig {
+        applicationId 'org.ytmrs.mobile'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDir "${layout.buildDirectory.get().asFile}/generated/rustJniLibs"
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.games:games-activity:4.4.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+def repoRoot = rootProject.projectDir.parentFile
+def rustJniLibs = layout.buildDirectory.dir('generated/rustJniLibs')
+def cargoBin = new File(System.getenv('USERPROFILE'), '.cargo/bin')
+def cargoExe = new File(cargoBin, 'cargo.exe')
+def llvmHome = new File(System.getenv('ProgramFiles'), 'LLVM')
+def androidSdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+if (!androidSdk) {
+    throw new GradleException('Set ANDROID_HOME to the Android SDK directory')
+}
+def ndkHome = new File(androidSdk, 'ndk/27.1.12297006')
+def ndkBin = new File(ndkHome, 'toolchains/llvm/prebuilt/windows-x86_64/bin')
+def ndkSysroot = new File(ndkBin, '../sysroot').canonicalFile
+def androidCxxRuntime = new File(ndkSysroot, 'usr/lib/aarch64-linux-android/libc++_shared.so')
+def clangResourceDir = new File(llvmHome, 'lib/clang').listFiles()?.find { it.isDirectory() }
+if (!clangResourceDir) {
+    throw new GradleException("LLVM Clang headers were not found under ${llvmHome}")
+}
+def releaseRustBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+def rustProfile = releaseRustBuild ? 'release' : 'debug'
+
+tasks.register('buildRustAndroid', Exec) {
+    workingDir repoRoot
+    inputs.files fileTree(repoRoot) {
+        include 'Cargo.toml', 'Cargo.lock', 'src/**', 'vendor/**'
+    }
+    inputs.file androidCxxRuntime
+    outputs.dir rustJniLibs
+    def args = [cargoExe.absolutePath, 'build', '--target', 'aarch64-linux-android', '--lib']
+    if (releaseRustBuild) {
+        args << '--release'
+    }
+    commandLine args
+    environment 'PATH', "${cargoBin.absolutePath};${new File(llvmHome, 'bin').absolutePath};${System.getenv('PATH')}"
+    environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', new File(ndkBin, 'aarch64-linux-android29-clang.cmd').absolutePath
+    environment 'CC_aarch64_linux_android', new File(ndkBin, 'aarch64-linux-android29-clang.cmd').absolutePath
+    environment 'CXX_aarch64_linux_android', new File(ndkBin, 'aarch64-linux-android29-clang++.cmd').absolutePath
+    environment 'AR_aarch64_linux_android', new File(ndkBin, 'llvm-ar.exe').absolutePath
+    environment 'LIBCLANG_PATH', new File(llvmHome, 'bin').absolutePath
+    environment 'BINDGEN_EXTRA_CLANG_ARGS',
+            "--target=aarch64-linux-android --sysroot=\"${ndkSysroot.absolutePath.replace('\\', '/')}\" " +
+                    "-I\"${new File(clangResourceDir, 'include').absolutePath.replace('\\', '/')}\""
+    doLast {
+        def library = new File(repoRoot, "target/aarch64-linux-android/${rustProfile}/libytm_rs.so")
+        if (!library.isFile()) {
+            throw new GradleException("Rust Android library was not produced: ${library}")
+        }
+        copy {
+            from library
+            from androidCxxRuntime
+            into new File(rustJniLibs.get().asFile, 'arm64-v8a')
+        }
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('buildRustAndroid')
+}
