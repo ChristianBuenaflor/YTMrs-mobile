@@ -1,13 +1,13 @@
 <div align="center">
   <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
   <h1>ytm-rs</h1>
-  <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
+  <p><strong>YouTube Music in a fast, native app for desktop and Android.</strong></p>
+  <p>Built with Rust, egui and rodio. No Electron or browser-based player; desktop builds use around 130 MB of memory while playing.</p>
 
   <p>
     <a href="https://github.com/grapedjuice/ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ytm-rs?style=flat-square&color=ff4e45" alt="Latest release"></a>
     <a href="https://github.com/grapedjuice/ytm-rs/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ytm-rs/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-333?style=flat-square" alt="Platforms">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ytm-rs?style=flat-square&color=333" alt="License: GPL-3.0"></a>
     <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
     <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
@@ -94,6 +94,10 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 - **Network:** your system's proxy or one of your own (HTTP, HTTPS or SOCKS5), and, signed in, a Backup stream for when YouTube stops songs on a VPN, both in Settings › Advanced.
 - Automatic updates in the background for both the installed and portable versions, with release notes when an update is ready. Pick the Nightly channel for builds of the newest changes.
 
+**Android**
+- Native ARM64 app for Android 10 and later, with touch-friendly portrait and landscape layouts, search, playback controls and lyrics.
+- Downloads folder selection, file picking for uploads and playlist covers, Chromecast and the system tray are not available on Android.
+
 ## Screenshots
 
 <p align="center">
@@ -106,7 +110,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 
 ## Installation
 
-Downloads for every platform are on the [latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Once installed, ytm-rs keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
+Desktop installers are on the [latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Desktop installs keep themselves up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**. Build and install the Android APK using the instructions below.
 
 Update checks use GitHub's API, which allows 60 requests an hour without a token, shared by everyone on your IP address. Behind a busy VPN, proxy or shared network, that can run out. If Settings says GitHub is limiting update checks, create a [personal access token](https://github.com/settings/personal-access-tokens/new) (it needs no permissions; public repositories only) and set it as the `YTM_GITHUB_TOKEN` environment variable. ytm-rs sends it only to `api.github.com`.
 
@@ -152,6 +156,19 @@ On Fedora, openSUSE and their derivatives you can instead download `ytm-rs-<vers
 On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `ytm-rs-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
 
 Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
+
+</details>
+
+<details>
+<summary><b>Android</b></summary>
+
+Requires Android 10 or later on an ARM64 device. Build the APK using the [Android build instructions](android/README.md), then install it from the repository root:
+
+```powershell
+adb install -r ".\android\app\build\outputs\apk\debug\app-debug.apk"
+```
+
+Enable USB debugging, keep the device unlocked and accept its authorization prompt. The same command updates an existing installation.
 
 </details>
 
@@ -231,6 +248,21 @@ sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut
 ```
 
 The app is at `target/release/ytm-rs.app`.
+
+</details>
+
+<details>
+<summary><b>Android</b> (Windows, ARM64)</summary>
+
+Install the Android SDK, NDK `27.1.12297006`, the Rust `aarch64-linux-android` target, and LLVM with `libclang` under `%ProgramFiles%\LLVM`. Set `ANDROID_HOME` to your SDK directory. See [`android/README.md`](android/README.md) for the full setup.
+
+```powershell
+rustup target add aarch64-linux-android
+Set-Location android
+.\gradlew.bat assembleDebug
+```
+
+The APK is at `app\build\outputs\apk\debug\app-debug.apk`.
 
 </details>
 

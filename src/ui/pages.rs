@@ -679,13 +679,23 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let gap = 18.0;
+    let card_width = shelf_card_width(ui.available_width(), ui.ctx().content_rect().width(), cfg!(target_os = "android"));
+    h_scroll(ui, id, nudge, cards.len(), card_width, gap, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, card_width, is_liked, None, acts));
         }
     });
+}
+
+fn shelf_card_width(available_width: f32, screen_width: f32, android: bool) -> f32 {
+    if android && screen_width < 860.0 {
+        ((available_width - 18.0) / 2.0).clamp(120.0, 360.0)
+    } else {
+        CARD
+    }
 }
 
 // ------------------------------------------------------------------ explore
@@ -828,7 +838,8 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
 
 pub(super) fn page_title(ui: &mut Ui, title: &str) {
     ui.add_space(14.0);
-    ui.label(RichText::new(title).font(theme::bold(34.0)).color(theme::text()));
+    let size = if ui.available_width() < 500.0 { 28.0 } else { 34.0 };
+    ui.label(RichText::new(title).font(theme::bold(size)).color(theme::text()));
 }
 
 // ------------------------------------------------------------------ search
@@ -5381,5 +5392,20 @@ mod eq_preset_tests {
         for (name, _) in &crate::audio::eq::PRESETS {
             assert!(super::eq_preset_message(name).is_some(), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shelf_layout_tests {
+    use super::{CARD, shelf_card_width};
+
+    #[test]
+    fn android_home_shelves_show_two_cards_and_desktop_keeps_default_width() {
+        for (screen_width, available_width) in [(360.0, 336.0), (820.0, 780.0)] {
+            let card = shelf_card_width(available_width, screen_width, true);
+            let visible = ((available_width + 18.0) / (card + 18.0)).floor() as usize;
+            assert_eq!(visible, 2, "{screen_width}dp screen");
+        }
+        assert_eq!(shelf_card_width(336.0, 360.0, false), CARD);
     }
 }

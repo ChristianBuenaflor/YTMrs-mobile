@@ -12,7 +12,6 @@ mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
-mod related;
 mod dev;
 mod dialogs;
 mod find;
@@ -24,15 +23,16 @@ mod lists;
 mod lyric_prefs;
 mod mini;
 mod notes;
-mod presence;
 mod nowplaying;
 mod offline_playlists;
 mod pace;
 mod pages;
 mod palette;
 mod playback;
+mod presence;
 mod queue;
 mod ratings;
+mod related;
 mod responses;
 mod resume;
 mod row_drag;
@@ -42,11 +42,14 @@ mod shell;
 mod shuffle;
 mod titlebar;
 mod volume_wheel;
-pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
-mod transfer;
+pub use titlebar::{
+    custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset,
+    set_hwnd as set_titlebar_hwnd
+};
 mod recognize;
+mod transfer;
 mod undo;
 mod vector;
 mod wheel;
@@ -70,12 +73,12 @@ use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
-use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
-use queue::Queue;
-use shuffle::{shuffle, shuffle_to_play};
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
+use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
+use queue::Queue;
 pub use queue::Repeat;
+use shuffle::{shuffle, shuffle_to_play};
 
 #[derive(Clone, PartialEq, Hash, Debug)]
 pub enum Page {
@@ -1286,7 +1289,9 @@ impl App {
             autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
             autostart_error: None,
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
-                .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
+                .filter(|s| {
+                crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)
+            }),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
             tray_click: None,
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
@@ -1305,7 +1310,9 @@ impl App {
             exiting: false,
             window_hidden: false,
             good_window: get("window"),
-            sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            sidebar_collapsed: get("sidebar_collapsed").map_or_else(
+                || cfg!(target_os = "android") && !crate::preset::active().app.nav_item.rail,
+                |v| v == "1"),
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1345,7 +1352,9 @@ impl App {
             accent: theme::RED,
             // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
             // The old "Classic theme" switch is the Classic theme now.
-            theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
+            theme_id: std::env::var("YTM_THEME").ok().or_else(|| {
+                    get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())
+                }).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
@@ -1545,7 +1554,9 @@ impl App {
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
-            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty())
+            .filter(|c| {
+                c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty()
+            })
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
@@ -1645,9 +1656,14 @@ impl App {
         // The search tab shown; one not in yet is asked for by the page's load.
         if let Page::Search(q) = &self.page {
             match self.scope_for(q) {
-                Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(self.search_req(q)),
+                Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => {
+                    self.backend.request(self.search_req(q))
+                }
                 Scope::Everywhere => {}
-                scope if self.scoped.iter().any(|r| &r.query == q && r.scope == scope) => self.backend.request(Req::SearchIn { query: q.clone(), scope }),
+                scope if self.scoped.iter().any(|r| &r.query == q && r.scope == scope) =>
+                {
+                    self.backend.request(Req::SearchIn { query: q.clone(), scope })
+                }
                 _ => {}
             }
         }
@@ -1696,8 +1712,12 @@ impl App {
                 Some(Req::Home(None))
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
-            Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
+            Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => {
+                Some(Req::Mood(p.clone()))
+            }
+            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => {
+                Some(self.search_req(q))
+            }
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -1848,7 +1868,9 @@ impl App {
     fn base_accent(&self) -> Color32 {
         match self.accent_source {
             AccentSource::Custom(c) => c,
-            AccentSource::System => theme::system_accent().unwrap_or_else(|| self.look().accent(self.accent)),
+            AccentSource::System => {
+                theme::system_accent().unwrap_or_else(|| self.look().accent(self.accent))
+            }
             AccentSource::File => (self.file_theme().accent).or_else(|| theme::file_accent(&self.accent_file())).unwrap_or_else(|| self.look().accent(self.accent)),
             AccentSource::Theme => self.look().accent(self.accent),
         }
@@ -1902,12 +1924,15 @@ impl App {
             .and(self.clip_art.as_ref())
             .filter(|(clip, _)| clip == id)
             .map(|(_, art)| art)
-            .or_else(|| self.track_art.as_ref().filter(|_| self.art_key.as_deref() == Some(id)))
+            .or_else(|| {
+                self.track_art.as_ref().filter(|_| self.art_key.as_deref() == Some(id))
+            })
     }
 
     /// The accent and background to [`Self::cover_colours`], crossfading there.
     fn show_cover_colours(&mut self, now: f64) {
-        let Some(art) = self.cover_colours().cloned() else { return };
+        let Some(art) = self.cover_colours().cloned() else { return;
+        };
         self.accent = art.accent;
         self.art_brightness = art.brightness;
         if let Some(bg) = &self.bg {
@@ -1919,7 +1944,9 @@ impl App {
     /// The animated cover stops (Now playing closed, the window hidden): the colours go
     /// back to the still cover's if they were its.
     fn drop_cover_clip(&mut self, now: f64) {
-        if self.cover_clip.take().is_some_and(|c| c.showing() && self.clip_art.as_ref().is_some_and(|(id, _)| *id == c.id)) {
+        if self.cover_clip.take().is_some_and(|c| {
+            c.showing() && self.clip_art.as_ref().is_some_and(|(id, _)| *id == c.id)
+        }) {
             self.show_cover_colours(now);
         }
     }
@@ -2026,7 +2053,9 @@ impl eframe::App for App {
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
         let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
-        files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        files.extend(ctx.input(|i| {
+            i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()
+        }));
         if !files.is_empty() {
             self.upload_files(files);
         }
@@ -2382,12 +2411,21 @@ impl eframe::App for App {
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+            let side_w = if cfg!(target_os = "android") {
+                0.0
+            } else {
+                full_side - (full_side - shell::rail_w(self)) * collapse
+            };
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
-                .frame(side_frame)
+                .frame(if cfg!(target_os = "android") {
+                    egui::Frame::NONE
+                } else {
+                    side_frame
+                })
                 .show_separator_line(false)
                 .show(ui, |ui| {
+                    if !cfg!(target_os = "android") {
                     if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                         // The cover's blur showing through the top of the sidebar, fading out.
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
@@ -2397,9 +2435,11 @@ impl eframe::App for App {
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
                     shell::sidebar(self, ui)
+                }
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            if !cfg!(target_os = "android")
+                && collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -2434,7 +2474,9 @@ impl eframe::App for App {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
             }
-            let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| {
+                (theme::glass(a), r as u8)
+            });
             let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if screen.width() < 500.0 { 12 } else { 28 }, right: if screen.width() < 500.0 { 12 } else { 0 }, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
@@ -2448,7 +2490,9 @@ impl eframe::App for App {
                         self.page_insets = [0.0, 0.0];
                         let back = shell::top_bar(self, ui);
                         ui.add_space(6.0);
-                        ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| {
+                            pages::page(self, ui, now)
+                        });
                         return back;
                     }
                     // The page first, running under the glass, then what's over it.
@@ -2469,6 +2513,41 @@ impl eframe::App for App {
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
                     shell::top_bar(self, &mut row)
                 });
+            if cfg!(target_os = "android") && collapse < 1.0 {
+                let drawer_area = screen.with_max_y(screen.bottom() - self.bar_height());
+                let drawer = egui::Rect::from_min_size(
+                    drawer_area.min,
+                    egui::vec2(full_side * (1.0 - collapse), drawer_area.height())
+                );
+                egui::Area::new(egui::Id::unique("android-nav-drawer"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(drawer_area.min)
+                    .show(&ctx, |ui| {
+                        let dismiss = ui.interact(
+                            drawer_area,
+                            egui::Id::unique("android-nav-dismiss"),
+                            egui::Sense::click()
+                        );
+                        ui.painter().rect_filled(
+                            drawer_area,
+                            0.0,
+                            theme::shade(0.35 * (1.0 - collapse))
+                        );
+                        let mut drawer_ui = ui.new_child(egui::UiBuilder::new().max_rect(drawer));
+                        drawer_ui.set_clip_rect(drawer);
+                        ui.painter().rect_filled(drawer, 0.0, theme::panel(1.0));
+                        side_frame.show(&mut drawer_ui, |ui| shell::sidebar(self, ui));
+                        if dismiss.clicked()
+                            && ui.input(|i| {
+                                i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|p| p.x > drawer.right())
+                            })
+                        {
+                            shell::collapse_sidebar(self);
+                        }
+                    });
+            }
             #[cfg(target_os = "macos")]
             {
                 let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
@@ -2790,7 +2869,9 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
     let acting = full_rate
         || geometry_changed
         || mini::moving()
-        || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
+        || raw.events.iter().any(|e| {
+            matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. })
+        });
     if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
         std::thread::sleep(wait);
     }
@@ -2799,7 +2880,8 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
 
 /// Start this exe again once this process has saved and exited.
 fn relaunch() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else { return;
+    };
     log::info!("restarting");
     crate::update::start_after_exit(&exe);
 }
@@ -2941,8 +3023,11 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.unwrap_or(egui::vec2(1920.0, 1057.0))));
         return;
     }
-    let (outer, monitor, maximized) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().maximized));
-    let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
+    let (outer, monitor, maximized) = ctx.input(|i| {
+        (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().maximized)
+    });
+    let (Some(outer), Some(monitor)) = (outer, monitor) else { return;
+    };
     ctx.data_mut(|d| d.insert_temp(done, true));
     // A saved size below the minimum (closed while minimized saves a tiny one, which
     // eframe restores as-is) would open a window too small to see: start over centred.
@@ -2952,7 +3037,9 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
         // Only Windows says where that is; elsewhere the monitor's size from there.
         let ppp = ctx.pixels_per_point();
         let area = crate::fullscreen::work_area()
-            .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| egui::Rect::from_min_max(r.min / ppp, r.max / ppp));
+            .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| {
+                egui::Rect::from_min_max(r.min / ppp, r.max / ppp)
+            });
         let Some(size) = reset_size(area, min) else {
             // Even the minimum doesn't fit this monitor (a small one, zoomed in): grown, it
             // would reach onto the next one. Still tiny and on it, it's maximized there.
@@ -3007,9 +3094,11 @@ struct SavedGeometry {
 /// its place on the monitor it left, so it reopened maximized on that one (#702). Its
 /// normal place goes to the middle of the work `area` (pixels) it's maximized on instead.
 fn keep_maximized_on(storage: &mut dyn eframe::Storage, area: egui::Rect) {
-    let Some(mut w) = eframe::get_value::<SavedWindow>(storage, "window") else { return };
+    let Some(mut w) = eframe::get_value::<SavedWindow>(storage, "window") else { return;
+    };
     let g = &mut w.normal_geometry;
-    let Some(pos) = g.outer_position_pixels else { return };
+    let Some(pos) = g.outer_position_pixels else { return;
+    };
     let size = g.inner_size_points * g.scale_factor;
     if w.maximized && !area.contains(egui::Rect::from_min_size(pos, size).center()) {
         g.outer_position_pixels = Some(centered_in(area, size).round());
@@ -3031,7 +3120,9 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+    *UPDATABLE.get_or_init(|| {
+        crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged()
+    })
 }
 
 pub fn fmt_time(secs: u32) -> String {
@@ -3043,7 +3134,9 @@ pub fn fmt_time(secs: u32) -> String {
 /// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
     // At the end it's none, though the length was rounded up past it.
-    (left && total > 0.0).then(|| format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) })))
+    (left && total > 0.0).then(|| {
+        format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) }))
+    })
 }
 
 /// A stream's length in whole seconds, rounded as the song's listed length is: cut short,
@@ -3302,5 +3395,7 @@ mod start_page_tests {
 /// The player bar's own layer, over now playing, takes the pointer over `rect` from the
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
-    ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+    ctx.memory_mut(|m| {
+        m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() })
+    });
 }

@@ -317,6 +317,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video = app.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
+    let (content, actions_rect) = if !app.fullscreen && portrait_layout(ui.ctx(), content) {
+        let (content, actions_rect) = portrait_action_rects(content, ui.ctx().content_rect());
+        (content, Some(actions_rect))
+    } else {
+        (content, None)
+    };
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(ui.ctx(), content);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
@@ -340,6 +346,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
     }
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
+    if let Some(rect) = actions_rect {
+        portrait_actions(app, ui, rect);
+    }
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
     // it, unless this play already chose a side. A music video keeps its own: it's the only
@@ -407,6 +416,75 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
+}
+
+fn portrait_action_rects(content: Rect, screen: Rect) -> (Rect, Rect) {
+    let top = content.bottom() - 56.0;
+    let actions = Rect::from_min_max(pos2(screen.left(), top), pos2(screen.right(), content.bottom()));
+    let content = Rect::from_min_max(content.min, pos2(content.right(), top));
+    (content, actions)
+}
+
+/// Secondary player actions above the bar in portrait Now Playing.
+fn portrait_actions(app: &mut App, ui: &mut Ui, rect: Rect) {
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    row.spacing_mut().item_spacing.x = 0.0;
+    row.add_space(((rect.width() - 7.0 * 48.0) / 2.0).max(0.0));
+
+    let (repeat, repeating) = match app.queue.repeat {
+        super::Repeat::Off => (icon::REPEAT, false),
+        super::Repeat::All => (icon::REPEAT, true),
+        super::Repeat::One => (icon::REPEAT_1, true),
+    };
+    if icon_button(&mut row, repeat, 18.0, crate::tr!("ui-repeat"), repeating).clicked() {
+        app.queue.repeat = app.queue.repeat.next();
+    }
+
+    let volume = app.audio.volume();
+    let volume_icon = if volume == 0.0 { icon::VOLUME_X } else if volume < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
+    if icon_button(&mut row, volume_icon, 18.0, crate::tr!("ui-mute"), false).clicked() {
+        super::mini::toggle_mute(app, &row);
+    }
+
+    let kind = app.destination.kind();
+    let mut playing_remotely = false;
+    let output_name = match kind {
+        None => crate::tr!("settings-output-device").to_owned(),
+        Some(_) => {
+            use crate::audio::RemoteState;
+            let destination = super::pages::destination_label(app);
+            match app.audio.remote_state() {
+                RemoteState::Connecting => {
+                    playing_remotely = true;
+                    crate::tr!("settings-connecting-to", name = destination.as_str()).to_owned()
+                }
+                RemoteState::Playing => {
+                    playing_remotely = true;
+                    crate::tr!("settings-playing-on", name = destination.as_str()).to_owned()
+                }
+                RemoteState::Failed(_) => crate::tr!("settings-couldnt-play-on", name = destination.as_str()).to_owned(),
+                RemoteState::Idle => crate::tr!("settings-play-on-picked", name = destination.as_str()).to_owned(),
+            }
+        }
+    };
+    let output = icon_button(&mut row, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), 18.0, &output_name, playing_remotely);
+    let opened = output.clicked();
+    let popup = widgets::menu_popup(&output).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    super::pages::play_on_menu(app, opened, popup, 320.0);
+
+    let lyrics_on = app.np_tab == NpTab::Lyrics && !app.no_lyrics();
+    if icon_button(&mut row, icon::MIC_VOCAL, 18.0, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
+        app.toggle_lyrics();
+    }
+    if icon_button(&mut row, icon::LIST_MUSIC, 18.0, crate::tr!("ui-queue"), app.queue_shown()).clicked() {
+        app.toggle_queue();
+    }
+    if icon_button(&mut row, icon::PICTURE_IN_PICTURE, 18.0, crate::tr!("ui-mini-shortcut"), false).clicked() {
+        app.actions.push(Action::Mini(true));
+    }
+    if icon_button(&mut row, icon::CHEVRON_DOWN, 18.0, crate::tr!("ui-now-playing"), app.np_open).clicked() {
+        app.np_open = false;
+    }
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -1220,7 +1298,21 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let look = app.look();
     let cs = &look.cover;
     let np = &look.now_playing;
+    let landscape_controls = stacked.is_none() && col.width() > col.height() && app.np_tab != NpTab::Lyrics;
+    let [base_title_px, base_artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
+    let title_px = if landscape_controls { base_title_px.min(20.0) } else { base_title_px };
+    let artist_px = if landscape_controls { base_artist_px.min(14.0) } else { base_artist_px };
+    let text_room = if landscape_controls && !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
+        title_px * 1.4 + artist_px * 1.6 + 20.0
+    } else {
+        0.0
+    };
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().content_rect().width()), |(s, _)| s);
+    let side = if landscape_controls {
+        side.min((col.height() - text_room - 48.0 - 24.0).max(80.0))
+    } else {
+        side
+    };
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // Opening now playing, the cover grows into place.
     let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
@@ -1409,12 +1501,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
     }
-    let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
     let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
     let joined = title_card.is_some_and(|c| c.attached);
-    let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
+    let controls_room = if landscape_controls { 56.0 } else { 0.0 };
+    let title_y = art.bottom().min(col.bottom() - controls_room - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
     // With the theme's card (`np_content` puts it in the corner), no title here.
     if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
@@ -1493,6 +1585,48 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if wait > 0.0 { wait } else { 0.033 }));
             }
         }
+    }
+    if landscape_controls {
+        landscape_transport(app, ui, Rect::from_min_size(pos2(col.left(), col.bottom() - 48.0), vec2(col.width(), 48.0)));
+    }
+}
+
+fn landscape_transport(app: &mut App, ui: &mut Ui, rect: Rect) {
+    let button = if cfg!(target_os = "android") { 48.0 } else { 34.0 };
+    let gap = 4.0;
+    let width = button * 5.0 + gap * 4.0;
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    row.spacing_mut().item_spacing.x = gap;
+    row.add_space(((rect.width() - width) / 2.0).max(0.0));
+
+    if widgets::icon_button(&mut row, icon::SHUFFLE, 18.0, crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
+        app.toggle_shuffle();
+    }
+    if widgets::icon_button(&mut row, icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), true).clicked() {
+        app.prev();
+    }
+    let playing = app.playing() || app.buffering;
+    if widgets::icon_button(
+        &mut row,
+        if playing { icon::PAUSE } else { icon::PLAY },
+        24.0,
+        if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") },
+        true,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::TogglePlay);
+    }
+    if widgets::icon_button(&mut row, icon::SKIP_FORWARD, 20.0, crate::tr!("ui-next"), true).clicked() {
+        app.next();
+    }
+    let (repeat_icon, repeating) = match app.queue.repeat {
+        super::Repeat::Off => (icon::REPEAT, false),
+        super::Repeat::All => (icon::REPEAT, true),
+        super::Repeat::One => (icon::REPEAT_1, true),
+    };
+    if widgets::icon_button(&mut row, repeat_icon, 18.0, crate::tr!("ui-repeat"), repeating).clicked() {
+        app.queue.repeat = app.queue.repeat.next();
     }
 }
 
@@ -2647,8 +2781,8 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_portrait, lyrics_panel_wanted, overwrite};
-    use egui::{Vec2, vec2};
+    use super::{is_portrait, lyrics_panel_wanted, overwrite, portrait_action_rects};
+    use egui::{Rect, Vec2, pos2, vec2};
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
     /// player bar taken off. Snapped sizes leave out a 48-point taskbar.
@@ -2695,6 +2829,20 @@ mod tests {
         let c = vec2(1000.0, 1320.0);
         assert!(is_portrait(c, true));
         assert!(!is_portrait(c, false));
+    }
+
+    #[test]
+    fn portrait_actions_preserve_lyrics_width_and_center_on_screen() {
+        let content = Rect::from_min_size(pos2(32.0, 80.0), vec2(296.0, 600.0));
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 800.0));
+        let (lyrics, actions) = portrait_action_rects(content, screen);
+
+        assert_eq!(lyrics.width(), content.width());
+        assert_eq!(lyrics.bottom(), content.bottom() - 56.0);
+        assert_eq!((actions.left(), actions.right()), (screen.left(), screen.right()));
+        assert_eq!(actions.height(), 56.0);
+        let side_space = (actions.width() - 7.0 * 48.0) / 2.0;
+        assert_eq!(side_space, 12.0);
     }
 
     /// A frame the texture's size is written into it; another size makes it anew.
