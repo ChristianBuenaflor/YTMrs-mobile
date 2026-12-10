@@ -7,4 +7,6 @@
     <string name="load_error_detail">Check your connection, then try again.</string>
     <string name="retry">Try again</string>
     <string name="no_browser">No browser is available.</string>
+    <string name="media_controls_channel_name">Music playback</string>
+    <string name="media_controls_channel_description">Playback controls for music</string>
 </resources>

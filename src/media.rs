@@ -91,6 +91,8 @@ pub struct Media {
     reported: Option<f32>,
     /// The song the OS was last told about.
     track: Option<Track>,
+    #[cfg(target_os = "android")]
+    android_active: bool,
     /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
@@ -106,6 +108,8 @@ impl Media {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        #[cfg(target_os = "android")]
+        crate::set_android_media_sender(tx.clone(), wake.clone());
         let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
         let mut controls = MediaControls::new(config)
             .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
@@ -134,6 +138,8 @@ impl Media {
             volume: None,
             reported: None,
             track: None,
+            #[cfg(target_os = "android")]
+            android_active: false,
             shuffle: None,
             repeat: None,
             #[cfg(windows)]
@@ -187,6 +193,15 @@ impl Media {
                 duration: t.len,
             });
         }
+        #[cfg(target_os = "android")]
+        if self.android_active {
+            let position = self
+                .sent
+                .as_ref()
+                .map(|sent| sent.shown(Instant::now(), MOVES_ON))
+                .unwrap_or_default();
+            self.sync_android(self.playing.unwrap_or(false), position);
+        }
         // Windows puts back the position it had before and macOS drops it: send it again.
         self.resend = true;
     }
@@ -220,6 +235,11 @@ impl Media {
         self.sent = Some(Sent { playing, pos, at: now });
         let progress = Some(MediaPosition(pos));
         let _ = self.controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+        #[cfg(target_os = "android")]
+        {
+            self.android_active = true;
+            self.sync_android(playing, pos);
+        }
         if self.playing == Some(playing) {
             return;
         }
@@ -228,6 +248,24 @@ impl Media {
         if let Some(bar) = self.thumbbar.as_ref().and_then(|c| c.try_borrow_mut().ok()).as_mut().and_then(|b| b.as_mut()) {
             bar.set_playing(playing);
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn sync_android(&self, playing: bool, pos: Duration) {
+        let Some(track) = &self.track else {
+            return;
+        };
+        crate::update_android_media(
+            &track.title,
+            &track.artist,
+            track.album.as_deref().unwrap_or(""),
+            track.cover.as_deref().unwrap_or(""),
+            playing,
+            pos.as_millis().min(i64::MAX as u128) as i64,
+            track.len.map_or(0, |duration| {
+                duration.as_millis().min(i64::MAX as u128) as i64
+            }),
+        );
     }
 
     /// The app's volume (the slider's 0–1), where the OS shows it: only MPRIS does. Gives
@@ -278,6 +316,13 @@ impl Media {
     /// As `resend_shuffle`, for repeat.
     pub fn resend_repeat(&mut self) {
         self.repeat = None;
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Drop for Media {
+    fn drop(&mut self) {
+        crate::stop_android_media();
     }
 }
 

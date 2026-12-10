@@ -87,6 +87,124 @@ type AndroidApp = ();
 static ANDROID_APP: OnceLock<std::sync::Mutex<Option<AndroidApp>>> = OnceLock::new();
 
 #[cfg(target_os = "android")]
+static ANDROID_MEDIA: OnceLock<(
+    crossbeam_channel::Sender<souvlaki::MediaControlEvent>,
+    Arc<dyn Fn() + Send + Sync>,
+)> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_android_media_sender(
+    tx: crossbeam_channel::Sender<souvlaki::MediaControlEvent>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) {
+    let _ = ANDROID_MEDIA.set((tx, wake));
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn update_android_media(
+    title: &str,
+    artist: &str,
+    album: &str,
+    cover: &str,
+    playing: bool,
+    position_ms: i64,
+    duration_ms: i64,
+) {
+    use jni::objects::JString;
+    use jni::refs::Global;
+
+    jni::bind_java_type! {
+        YtmActivity => "org.ytmrs.mobile.YtmActivity",
+        methods {
+            fn update_media {
+                name = "updateMedia",
+                sig = (
+                    title: JString,
+                    artist: JString,
+                    album: JString,
+                    cover: JString,
+                    playing: bool,
+                    position_ms: i64,
+                    duration_ms: i64,
+                ),
+            }
+        }
+    }
+
+    let Some(app) = ANDROID_APP
+        .get()
+        .and_then(|app| app.lock().ok()?.as_ref().cloned())
+    else {
+        return;
+    };
+    let (title, artist, album, cover) = (
+        title.to_owned(),
+        artist.to_owned(),
+        album.to_owned(),
+        cover.to_owned(),
+    );
+    let callback_app = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let jvm = unsafe { jni::JavaVM::from_raw(callback_app.vm_as_ptr() as _) };
+        if let Err(error) = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity: jni::sys::jobject = callback_app.activity_as_ptr() as _;
+            let activity = unsafe { env.as_cast_raw::<Global<YtmActivity>>(&activity)? };
+            let title = JString::new(env, &title)?;
+            let artist = JString::new(env, &artist)?;
+            let album = JString::new(env, &album)?;
+            let cover = JString::new(env, &cover)?;
+            activity.update_media(
+                env,
+                &title,
+                &artist,
+                &album,
+                &cover,
+                playing,
+                position_ms,
+                duration_ms,
+            )?;
+            Ok(())
+        }) {
+            log::error!("android: couldn't update media controls: {error:?}");
+        }
+    }));
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn stop_android_media() {
+    use jni::refs::Global;
+
+    jni::bind_java_type! {
+        YtmActivity => "org.ytmrs.mobile.YtmActivity",
+        methods {
+            fn stop_media {
+                name = "stopMedia",
+                sig = () -> void,
+            }
+        }
+    }
+
+    let Some(app) = ANDROID_APP
+        .get()
+        .and_then(|app| app.lock().ok()?.as_ref().cloned())
+    else {
+        return;
+    };
+    let callback_app = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let jvm = unsafe { jni::JavaVM::from_raw(callback_app.vm_as_ptr() as _) };
+        if let Err(error) = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity: jni::sys::jobject = callback_app.activity_as_ptr() as _;
+            let activity = unsafe { env.as_cast_raw::<Global<YtmActivity>>(&activity)? };
+            activity.stop_media(env)?;
+            Ok(())
+        }) {
+            log::error!("android: couldn't stop media controls: {error:?}");
+        }
+    }));
+}
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
     *ANDROID_APP.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap() = Some(app.clone());
@@ -98,6 +216,41 @@ pub fn android_main(app: AndroidApp) {
     unsafe { std::env::set_var("YTM_DATA_DIR", path) };
     if let Err(error) = run(Some(app)) {
         eprintln!("ytm-rs: {error:#}");
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_org_ytmrs_mobile_YtmActivity_onMediaAction(
+    _env: jni::EnvUnowned<'_>,
+    _activity: jni::objects::JClass<'_>,
+    action: jni::sys::jint,
+    position_ms: jni::sys::jlong,
+) {
+    use std::time::Duration;
+    use souvlaki::{MediaControlEvent, MediaPosition};
+
+    let event = match action {
+        0 => MediaControlEvent::Play,
+        1 => MediaControlEvent::Pause,
+        2 => MediaControlEvent::Previous,
+        3 => MediaControlEvent::Next,
+        4 => MediaControlEvent::SetPosition(MediaPosition(Duration::from_millis(
+            position_ms.max(0) as u64,
+        ))),
+        5 => MediaControlEvent::Stop,
+        _ => {
+            log::warn!("android: unknown media action {action}");
+            return;
+        }
+    };
+    if let Some((tx, wake)) = ANDROID_MEDIA.get() {
+        if let Err(error) = tx.send(event) {
+            log::warn!("android: couldn't send media action to player: {error}");
+            return;
+        }
+        wake();
     }
 }
 
