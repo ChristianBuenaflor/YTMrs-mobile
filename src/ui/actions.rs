@@ -678,7 +678,8 @@ impl App {
             (
                 k(egui::Key::Space),
                 (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra1))
-                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)),
+                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft))
+                    || k(egui::Key::BrowserBack),
                 (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra2))
                     || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
                 ctrl(egui::Key::ArrowRight) || shift(egui::Key::N),

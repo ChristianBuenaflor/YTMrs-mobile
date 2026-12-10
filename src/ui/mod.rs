@@ -1633,6 +1633,9 @@ impl App {
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
+        } else {
+            #[cfg(target_os = "android")]
+            crate::finish_android_activity();
         }
     }
 

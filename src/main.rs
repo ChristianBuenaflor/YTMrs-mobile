@@ -84,8 +84,12 @@ type AndroidApp = winit::platform::android::activity::AndroidApp;
 type AndroidApp = ();
 
 #[cfg(target_os = "android")]
+static ANDROID_APP: OnceLock<std::sync::Mutex<Option<AndroidApp>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
+    *ANDROID_APP.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap() = Some(app.clone());
     let Some(path) = app.internal_data_path() else {
         eprintln!("ytm-rs: Android did not provide an internal data directory");
         return;
@@ -95,6 +99,32 @@ pub fn android_main(app: AndroidApp) {
     if let Err(error) = run(Some(app)) {
         eprintln!("ytm-rs: {error:#}");
     }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn finish_android_activity() {
+    use jni::refs::Global;
+
+    jni::bind_java_type! {
+        Activity => "android.app.Activity",
+        methods { fn finish() }
+    }
+
+    let Some(app) = ANDROID_APP.get().and_then(|app| app.lock().ok()?.as_ref().cloned()) else {
+        return;
+    };
+    let callback_app = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let jvm = unsafe { jni::JavaVM::from_raw(callback_app.vm_as_ptr() as _) };
+        if let Err(error) = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity: jni::sys::jobject = callback_app.activity_as_ptr() as _;
+            let activity = unsafe { env.as_cast_raw::<Global<Activity>>(&activity)? };
+            activity.finish(env)?;
+            Ok(())
+        }) {
+            log::error!("android: couldn't finish activity: {error:?}");
+        }
+    }));
 }
 
 #[cfg(not(target_os = "android"))]
