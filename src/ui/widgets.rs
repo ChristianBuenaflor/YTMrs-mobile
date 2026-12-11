@@ -294,12 +294,43 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     if !explicit {
         return text_at_elided(ui, pos, title, font, color, width);
     }
+    let (badge, gap) = explicit_badge_size(ui, &font);
+    let (r, elided) = text_at_elided(ui, pos, title, font.clone(), color, width - badge - gap);
+    let b = paint_explicit_badge(ui, r.right(), r.center().y, &font, color);
+    (r.union(b), elided)
+}
+
+pub fn wrapped_title_galley(ui: &Ui, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let badge = if explicit {
+        let (side, gap) = explicit_badge_size(ui, &font);
+        side + gap
+    } else {
+        0.0
+    };
+    galley_wrapped_based(ui, title, font, color, width - badge, usize::MAX, None)
+}
+
+pub fn wrapped_title_at(ui: &Ui, pos: Pos2, galley: std::sync::Arc<egui::Galley>, explicit: bool, font: &egui::FontId, color: Color32) -> Rect {
+    let rect = Rect::from_min_size(pos, galley.size());
+    ui.painter().galley(pos, galley.clone(), color);
+    if explicit && let Some(row) = galley.rows.last() {
+        let line = Rect::from_min_size(pos + row.pos.to_vec2(), row.row.size);
+        return rect.union(paint_explicit_badge(ui, line.right(), line.center().y, font, color));
+    }
+    rect
+}
+
+fn explicit_badge_size(ui: &Ui, font: &egui::FontId) -> (f32, f32) {
     let ppp = ui.ctx().pixels_per_point();
-    let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
-    let gap = (side * 0.4).round() / ppp;
-    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
+    let side = (font.size * 0.8 * ppp).round().max(9.0);
+    (side / ppp, (side * 0.4).round() / ppp)
+}
+
+fn paint_explicit_badge(ui: &Ui, right: f32, center_y: f32, font: &egui::FontId, color: Color32) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    let (side, gap) = explicit_badge_size(ui, font);
     let snap = |v: f32| (v * ppp).round() / ppp;
-    let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
+    let b = Rect::from_min_size(pos2(snap(right + gap), snap(center_y - side / 2.0)), Vec2::splat(side));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
     // Only the current scale's masks are kept; a new scale drops the old ones.
     type Masks = (f32, std::collections::HashMap<usize, egui::TextureHandle>);
@@ -321,7 +352,7 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
         t
     });
     ui.painter().image(tex.id(), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
-    (r.union(b), elided)
+    b
 }
 
 /// A song's title, followed by the "E" YouTube Music marks explicit songs with: a square

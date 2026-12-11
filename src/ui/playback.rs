@@ -705,6 +705,13 @@ impl App {
         if let Some(m) = &mut self.media {
             m.start(from);
         }
+        #[cfg(target_os = "android")]
+        crate::update_android_media_metadata(
+            &shown.title,
+            &shown.artist_line(),
+            shown.album.as_ref().map_or("", |album| album.name.as_str()),
+            shown.duration.map_or(0, |seconds| i64::from(seconds) * 1_000),
+        );
         // Background art follows the track; lyrics and segments, what plays.
         self.request_art();
         self.refresh_lyrics(shown);

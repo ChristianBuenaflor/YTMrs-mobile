@@ -39,28 +39,30 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
-    // At the window's right edge: clear of where it resizes the window.
-    ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
+    // Keep the bar at the phone's right edge; custom desktop titlebars need resize clearance.
+    ui.spacing_mut().scroll.bar_outer_margin = super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
-        ui.set_max_width((ui.available_width() - 20.0).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
-        match &page {
-            Page::Home => home(app, ui, now),
-            Page::Explore => explore(app, ui, now),
-            Page::Mood(p) => mood(app, ui, p, now),
-            Page::Search(q) => search(app, ui, q, now),
-            Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
-            Page::Artist(id) => artist(app, ui, id, now),
-            Page::Library(tab) => library(app, ui, *tab, now),
-            Page::Settings => {}
-            Page::Transfer => super::transfer::page(app, ui, now),
-            Page::Jam => super::jam::page(app, ui),
-        }
-        ui.add_space(40.0 + insets[1]);
+        let content = ui.max_rect().shrink2(vec2(10.0, 0.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+            ui.add_space(18.0 * (1.0 - t) + insets[0]);
+            match &page {
+                Page::Home => home(app, ui, now),
+                Page::Explore => explore(app, ui, now),
+                Page::Mood(p) => mood(app, ui, p, now),
+                Page::Search(q) => search(app, ui, q, now),
+                Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
+                Page::Artist(id) => artist(app, ui, id, now),
+                Page::Library(tab) => library(app, ui, *tab, now),
+                Page::Settings => {}
+                Page::Transfer => super::transfer::page(app, ui, now),
+                Page::Jam => super::jam::page(app, ui),
+            }
+            ui.add_space(40.0 + insets[1]);
+        });
     });
     app.page_scrolled = out.state.clamped_offset().y;
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
@@ -1270,7 +1272,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
-    ui.horizontal_top(|ui| {
+    let layout = if ui.available_width() < 560.0 {
+        egui::Layout::top_down(egui::Align::Min)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Min)
+    };
+    ui.with_layout(layout, |ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
@@ -1564,7 +1571,18 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    let title_width = ui
+        .painter()
+        .layout_no_wrap(a.name.clone(), theme::bold(58.0), Color32::WHITE)
+        .size()
+        .x;
+    let title_max_width = (w - 56.0).max(1.0);
+    let title_size = if title_width > title_max_width {
+        58.0 * title_max_width / title_width
+    } else {
+        58.0
+    };
+    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(title_size), Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::decimal(&compact(m)))),
@@ -1576,7 +1594,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
     }
     ui.add_space(18.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         play_pill(ui, acts, &Target::Artist(id.to_owned()), &header_tracks, &app.find, &app.page);
         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !header_tracks.is_empty() {

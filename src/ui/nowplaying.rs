@@ -1503,10 +1503,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
-    let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
+    let title_area = if app.np_tab == NpTab::Lyrics { col } else { Rect::from_min_max(pos2(art.left(), col.top()), pos2(art.right(), col.bottom())) };
+    let w = title_area.width().min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
     let joined = title_card.is_some_and(|c| c.attached);
     let controls_room = if landscape_controls { 56.0 } else { 0.0 };
-    let title_y = art.bottom().min(col.bottom() - controls_room - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
+    let mut title_height = title_px * 1.4;
+    let mut title_y = art.bottom().min(col.bottom() - controls_room - title_height - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
     // With the theme's card (`np_content` puts it in the corner), no title here.
     if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
@@ -1515,10 +1517,15 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             (theme::weighted(np.fullscreen_title_weight.filter(|_| app.fullscreen).unwrap_or(np.title_weight), title_px), theme::weighted(np.artist_weight, artist_px))
         };
+        let full_title = (app.np_tab == NpTab::Lyrics).then(|| widgets::wrapped_title_galley(ui, &track.title, track.explicit, title_font.clone(), Color32::WHITE, w));
+        if let Some(g) = &full_title {
+            title_height = g.size().y;
+            title_y = art.bottom() + if joined { pad.max(12.0) } else { 22.0 };
+        }
         // A card around the block, joined to the cover.
         if let Some(card) = title_card {
-            let box_h = title_px * 1.4 + artist_px * 1.5 + (pad * 2.0).max(22.0);
-            let r = Rect::from_min_size(pos2(art.left(), if card.attached { art.bottom() } else { title_y - 11.0 }), vec2(art.width(), box_h));
+            let box_h = title_height + artist_px * 1.5 + (pad * 2.0).max(22.0);
+            let r = Rect::from_min_size(pos2(title_area.left(), if card.attached { art.bottom() } else { title_y - 11.0 }), vec2(title_area.width(), box_h));
             let corners = if card.attached { egui::CornerRadius { nw: 0, ne: 0, sw: card.radius as u8, se: card.radius as u8 } } else { egui::CornerRadius::same(card.radius as u8) };
             if let Some([y, blur, a]) = card.shadow {
                 widgets::soft_shadow(ui, r.translate(vec2(0.0, y)), card.radius, blur, a);
@@ -1542,23 +1549,37 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
             match np.title_align {
-                crate::preset::Align::Left => art.left() + pad,
-                crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
-                crate::preset::Align::Right => art.right() - pad - g.size().x,
+                crate::preset::Align::Left => title_area.left() + pad,
+                crate::preset::Align::Center => title_area.center().x - g.size().x / 2.0,
+                crate::preset::Align::Right => title_area.right() - pad - g.size().x,
             }
         };
-        let title_x = at(&track.title, title_font.clone(), ui);
+        let title_x = full_title.as_ref().map_or_else(
+            || at(&track.title, title_font.clone(), ui),
+            |g| match np.title_align {
+                crate::preset::Align::Left => title_area.left() + pad,
+                crate::preset::Align::Center => title_area.center().x - g.size().x / 2.0,
+                crate::preset::Align::Right => title_area.right() - pad - g.size().x,
+            },
+        );
         let artist_x = at(&line, artist_font.clone(), ui);
         if let Some([down, a]) = np.title_shadow {
-            text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+            if full_title.is_some() {
+                let shadow = widgets::wrapped_title_galley(ui, &track.title, track.explicit, title_font.clone(), theme::shade(a), w);
+                widgets::wrapped_title_at(ui, pos2(title_x, title_y + down), shadow, track.explicit, &title_font, theme::shade(a));
+            } else {
+                text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+            }
         }
-        if np.title_edge_fade > 0.0 {
+        if let Some(g) = full_title {
+            widgets::wrapped_title_at(ui, pos2(title_x, title_y), g, track.explicit, &title_font, theme::with_alpha(Color32::WHITE, np.title_alpha));
+        } else if np.title_edge_fade > 0.0 {
             widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade);
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
         }
         // Each artist opens their own page (features included).
-        widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        widgets::linked_text(ui, pos2(artist_x, title_y + title_height), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
         // A brief note, faded out after a few seconds.
@@ -1567,7 +1588,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let a = if nl.stays { 1.0 } else { (1.0 - ((now - since - 3.0) / theme::secs(1.0)) as f32).clamp(0.0, 1.0) };
         if a > 0.0 {
             let c = theme::with_alpha(theme::text_dim(), a * 0.8);
-            let y = title_y + title_px * 1.4 + artist_px * 1.6;
+            let y = title_y + title_height + artist_px * 1.6;
             let message = if np.no_lyrics_text.is_empty() { crate::tr!("player-no-lyrics") } else { &np.no_lyrics_text };
             let y = if nl.icon {
                 widgets::icon_at(ui, pos2(art.center().x, y + nl.rem * 14.0), icon::MUSIC, nl.rem * 24.0, c);
@@ -2783,6 +2804,26 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 mod tests {
     use super::{is_portrait, lyrics_panel_wanted, overwrite, portrait_action_rects};
     use egui::{Rect, Vec2, pos2, vec2};
+
+    #[test]
+    fn long_lyrics_titles_wrap_onto_multiple_lines() {
+        let ctx = egui::Context::default();
+        let mut rows = 0;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            rows = super::super::widgets::wrapped_title_galley(
+                ui,
+                "A song title that needs more than one line on a phone",
+                false,
+                egui::FontId::proportional(24.0),
+                egui::Color32::WHITE,
+                120.0,
+            )
+            .rows
+            .len();
+        });
+        output.textures_delta.clear();
+        assert!(rows > 1);
+    }
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
     /// player bar taken off. Snapped sizes leave out a 48-point taskbar.
