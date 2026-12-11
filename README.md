@@ -19,7 +19,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/readme/app-settings.png" alt="Three dark-themed mobile music app screens showing the home feed, lyrics player, and search results" width="100%">
+  <img src="docs/readme/UI.png" alt="Three dark-themed mobile music app screens showing the home feed, lyrics player, and search results" width="100%">
 </p>
 
 ## About
