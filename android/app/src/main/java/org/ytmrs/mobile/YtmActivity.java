@@ -37,5 +37,9 @@ public final class YtmActivity extends GameActivity {
         MediaPlaybackService.stop(this);
     }
 
+    public void updateMediaMetadata(String title, String artist, String album, long durationMs) {
+        MediaPlaybackService.updateMetadata(title, artist, album, durationMs);
+    }
+
     public static native void onMediaAction(int action, long positionMs);
 }

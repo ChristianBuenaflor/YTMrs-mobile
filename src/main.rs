@@ -171,6 +171,50 @@ pub(crate) fn update_android_media(
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn update_android_media_metadata(title: &str, artist: &str, album: &str, duration_ms: i64) {
+    use jni::objects::JString;
+    use jni::refs::Global;
+
+    jni::bind_java_type! {
+        YtmActivity => "org.ytmrs.mobile.YtmActivity",
+        methods {
+            fn update_media_metadata {
+                name = "updateMediaMetadata",
+                sig = (
+                    title: JString,
+                    artist: JString,
+                    album: JString,
+                    duration_ms: i64,
+                ),
+            }
+        }
+    }
+
+    let Some(app) = ANDROID_APP
+        .get()
+        .and_then(|app| app.lock().ok()?.as_ref().cloned())
+    else {
+        return;
+    };
+    let (title, artist, album) = (title.to_owned(), artist.to_owned(), album.to_owned());
+    let callback_app = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let jvm = unsafe { jni::JavaVM::from_raw(callback_app.vm_as_ptr() as _) };
+        if let Err(error) = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let activity: jni::sys::jobject = callback_app.activity_as_ptr() as _;
+            let activity = unsafe { env.as_cast_raw::<Global<YtmActivity>>(&activity)? };
+            let title = JString::new(env, &title)?;
+            let artist = JString::new(env, &artist)?;
+            let album = JString::new(env, &album)?;
+            activity.update_media_metadata(env, &title, &artist, &album, duration_ms)?;
+            Ok(())
+        }) {
+            log::error!("android: couldn't update media metadata: {error:?}");
+        }
+    }));
+}
+
+#[cfg(target_os = "android")]
 pub(crate) fn stop_android_media() {
     use jni::refs::Global;
 

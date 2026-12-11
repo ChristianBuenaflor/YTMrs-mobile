@@ -29,7 +29,16 @@ pub enum AudioCmd {
     /// A decoder started mid-song (`at` > 0) is the seekable kind.
     Start { generation: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration },
     /// Queue the next song's pre-warmed `Tempo` source directly behind `after` for gapless playback.
-    QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<TrackDecoder>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
+    QueueNext {
+        after: u64,
+        generation: u64,
+        tempo: Box<tempo::Tempo<TrackDecoder>>,
+        song_ms: Arc<AtomicU64>,
+        shared: Arc<Shared>,
+        fallback_duration_ms: u64,
+        #[cfg(target_os = "android")]
+        media_track: crate::model::Track,
+    },
     /// Drop any queued gapless next track that hasn't started yet (queue/settings changed).
     ClearNext,
     /// Internal: the queued gapless track `generation` just started pulling samples.
@@ -842,6 +851,8 @@ struct Queued {
     generation: u64,
     shared: Arc<Shared>,
     fallback_duration_ms: u64,
+    #[cfg(target_os = "android")]
+    media_track: crate::model::Track,
     fade_out: Arc<AtomicU32>,
     song_ms: Arc<AtomicU64>,
     norm: Arc<AtomicU32>,
@@ -2060,7 +2071,16 @@ fn run(
                 let _ = events.send(AudioEvent::Started { generation });
                 wake();
             }
-            Ok(AudioCmd::QueueNext { after, generation, tempo: next_tempo, song_ms: next_song_ms, shared: s, fallback_duration_ms }) => {
+            Ok(AudioCmd::QueueNext {
+                after,
+                generation,
+                tempo: next_tempo,
+                song_ms: next_song_ms,
+                shared: s,
+                fallback_duration_ms,
+                #[cfg(target_os = "android")]
+                media_track,
+            }) => {
                 let prev_failed = (after == current
                     && current != 0
                     && status.staged_gen.load(Ordering::Acquire) == generation
@@ -2082,7 +2102,18 @@ fn run(
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
-                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started });
+                queued = Some(Queued {
+                    generation,
+                    shared: s,
+                    fallback_duration_ms,
+                    #[cfg(target_os = "android")]
+                    media_track,
+                    fade_out: next_fade_out,
+                    song_ms: next_song_ms,
+                    norm: next_norm,
+                    cancelled,
+                    started,
+                });
             }
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
@@ -2130,6 +2161,13 @@ fn run(
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
+                #[cfg(target_os = "android")]
+                crate::update_android_media_metadata(
+                    &q.media_track.title,
+                    &q.media_track.artist_line(),
+                    q.media_track.album.as_ref().map_or("", |album| album.name.as_str()),
+                    q.media_track.duration.map_or(0, |seconds| i64::from(seconds) * 1_000),
+                );
                 let _ = events.send(AudioEvent::GaplessAdvanced { generation: q.generation });
                 wake();
             }

@@ -2021,6 +2021,11 @@ impl eframe::App for App {
         self.pump(ctx, now);
         self.sync_sleep();
         self.sync_staged();
+        #[cfg(target_os = "android")]
+        if self.audio.status.started(self.generation) {
+            // Android stops pumping UI events while paused; stage before the screen turns off.
+            self.stage_next(self.generation);
+        }
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));

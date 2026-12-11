@@ -126,7 +126,7 @@ pub enum Req {
     /// Resolve and download a track ahead of time so skipping to it is instant.
     Prefetch { video_id: String, song_of: Option<Track> },
     /// Open and queue the next track's decoder ahead of the current song's end for gapless playback.
-    StageNext { video_id: String, after: u64, generation: u64, song_of: Option<Track>, fallback_duration_ms: u64 },
+    StageNext { track: Track, after: u64, generation: u64, song_of: Option<Track>, fallback_duration_ms: u64 },
     /// A staged gapless track began playing: promote its buffer to `current` and report the play.
     GaplessStarted { video_id: String, generation: u64 },
     Like { video_id: String, like: bool },
@@ -1745,8 +1745,8 @@ impl Backend {
                     self.prefetch(video_id, song_of).await?;
                     return Ok(None);
                 }
-                Req::StageNext { video_id, after, generation, song_of, fallback_duration_ms } => {
-                    self.stage_next(&video_id, after, generation, song_of.as_ref(), fallback_duration_ms).await?;
+                Req::StageNext { track, after, generation, song_of, fallback_duration_ms } => {
+                    self.stage_next(track, after, generation, song_of.as_ref(), fallback_duration_ms).await?;
                     return Ok(None);
                 }
                 Req::GaplessStarted { video_id, generation } => {
@@ -2429,7 +2429,8 @@ impl Backend {
 
     /// Open the next song's decoder ahead of the current track's end and queue it for
     /// gapless handoff. Errors fail quietly so normal end-of-track advance still runs.
-    async fn stage_next(&self, listed: &str, after: u64, generation: u64, song_of: Option<&Track>, fallback_duration_ms: u64) -> anyhow::Result<()> {
+    async fn stage_next(&self, track: Track, after: u64, generation: u64, song_of: Option<&Track>, fallback_duration_ms: u64) -> anyhow::Result<()> {
+        let listed = track.id.as_str();
         let still_staged = || {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) == after
                 && self.audio.status.staged_gen.load(Ordering::Acquire) == generation
@@ -2465,6 +2466,8 @@ impl Backend {
             self.cancel_if_not_current(&shared);
             return Ok(());
         }
+        #[cfg(target_os = "android")]
+        let media_track = song.clone().unwrap_or_else(|| track.clone());
         if let Some(song) = song {
             let _ = self.tx.send(Resp::StagedSong { generation, listed: listed.to_owned(), song });
             (self.wake)();
@@ -2500,7 +2503,16 @@ impl Backend {
                     let tempo = Box::new(crate::audio::tempo::Tempo::new(decoder, this.audio.status.speed_arc(), std::time::Duration::ZERO, song_ms.clone()));
                     shared2.warm_head(std::time::Duration::from_secs(1));
                     if valid() {
-                        this.audio.send(AudioCmd::QueueNext { after, generation, tempo, song_ms, shared: shared2, fallback_duration_ms });
+                        this.audio.send(AudioCmd::QueueNext {
+                            after,
+                            generation,
+                            tempo,
+                            song_ms,
+                            shared: shared2,
+                            fallback_duration_ms,
+                            #[cfg(target_os = "android")]
+                            media_track,
+                        });
                     } else {
                         drop_if_stale();
                     }

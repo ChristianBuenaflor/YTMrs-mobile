@@ -13,6 +13,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -31,6 +32,8 @@ public final class MediaPlaybackService extends Service {
     private static boolean startRequested;
 
     private MediaSession mediaSession;
+    private PowerManager.WakeLock playbackWakeLock;
+    private MediaState mediaState;
     private String artworkPath;
     private Bitmap artwork;
 
@@ -59,11 +62,23 @@ public final class MediaPlaybackService extends Service {
         }
     }
 
+    static void updateMetadata(String title, String artist, String album, long durationMs) {
+        if (instance == null || instance.mediaState == null) {
+            return;
+        }
+        MediaState current = instance.mediaState;
+        instance.update(new MediaState(
+                title, artist, album, current.cover, current.playing, 0, durationMs));
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
         createNotificationChannel();
+        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+        playbackWakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ytm-rs:playback");
+        playbackWakeLock.setReferenceCounted(false);
         mediaSession = new MediaSession(this, "YT Music");
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
@@ -126,6 +141,15 @@ public final class MediaPlaybackService extends Service {
     }
 
     private void update(MediaState next) {
+        mediaState = next;
+        if (next.playing) {
+            if (!playbackWakeLock.isHeld()) {
+                playbackWakeLock.acquire();
+            }
+        } else if (playbackWakeLock.isHeld()) {
+            playbackWakeLock.release();
+        }
+
         if (!next.cover.equals(artworkPath)) {
             artworkPath = next.cover;
             artwork = loadArtwork(next.cover);
@@ -243,9 +267,13 @@ public final class MediaPlaybackService extends Service {
             mediaSession.setActive(false);
             mediaSession.release();
         }
+        if (playbackWakeLock != null && playbackWakeLock.isHeld()) {
+            playbackWakeLock.release();
+        }
         stopForeground(STOP_FOREGROUND_REMOVE);
         instance = null;
         pending = null;
+        mediaState = null;
         startRequested = false;
         super.onDestroy();
     }

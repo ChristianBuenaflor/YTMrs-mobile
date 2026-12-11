@@ -833,6 +833,10 @@ impl App {
         if after != self.generation || !self.gapless || self.crossfade || self.jam.guest() || !self.audio.status.started(after) {
             return;
         }
+        self.sync_staged();
+        if self.staged.as_ref().is_some_and(|staged| staged.after == after) {
+            return;
+        }
         // A-B repeat goes back before the end: no next song to fetch on every pass.
         if self.ab_stretch().is_some() {
             return;
@@ -844,7 +848,7 @@ impl App {
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
         self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms });
+        self.backend.request(Req::StageNext { track, after, generation, song_of, fallback_duration_ms });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -861,7 +865,10 @@ impl App {
         let Some(staged) = &self.staged else { return };
         let repeat_one = self.repeats_one();
         let expected = self.gapless_next(repeat_one);
-        let matches = self.gapless
+        let stage_active = self.audio.status.staged_gen.load(Ordering::Acquire) == staged.generation
+            || self.audio.status.started(staged.generation);
+        let matches = stage_active
+            && self.gapless
             && !self.crossfade
             && !self.jam.guest()
             && staged.after == self.generation
