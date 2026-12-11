@@ -1,12 +1,12 @@
 <div align="center">
   <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="88">
   <h1>ytm-rs</h1>
-  <p><strong>A native YouTube Music player for Windows, macOS, Linux, and Android.</strong></p>
-  <p>Built with Rust, egui, and rodio. Fast, lightweight, and free of an embedded browser.</p>
+  <p><strong>A native YouTube Music player for Android.</strong></p>
+  <p>Built with Rust, egui, and rodio. Lightweight and free of an embedded browser.</p>
   <p>
     <a href="https://github.com/grapedjuice/ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ytm-rs?style=flat-square&color=ff4e45" alt="Latest release"></a>
     <a href="https://github.com/grapedjuice/ytm-rs/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ytm-rs/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-333?style=flat-square" alt="Supported platforms">
+    <img src="https://img.shields.io/badge/platform-Android%2010%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10 and later">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ytm-rs?style=flat-square&color=333" alt="GPL-3.0 license"></a>
   </p>
   <p>
@@ -32,30 +32,17 @@ ytm-rs is an open-source YouTube Music client with a native interface and audio 
 - **Playback:** Queue, autoplay, gapless playback, crossfade, shuffle, Smart shuffle, song radio, repeat, sleep timer, A-B repeat, and skip silence.
 - **Lyrics:** Synchronized karaoke lyrics, romanization, translations, and per-song timing adjustments.
 - **Appearance:** Light and dark themes, customizable accent colors, bundled or installed fonts, and animated Now Playing backgrounds.
-- **Audio:** 10-band equalizer, normalization, playback speed, pitch control, AirPlay on desktop, and system media controls.
+- **Audio:** 10-band equalizer, normalization, playback speed, pitch control, and Android media controls.
 - **Downloads:** Save songs with tags, artwork, and available lyrics for offline playback. Organize downloads by album or playlist.
 - **Listen together:** Share a jam with up to 16 listeners. The host can control playback and decide whether guests can add songs.
 - **Connections:** Spotify playlist and Liked Songs transfer, Last.fm and ListenBrainz scrobbling, and Discord Rich Presence.
-- **Desktop tools:** Mini player, keyboard shortcuts, close to tray, automatic updates, uploads, and screen-reader-accessible controls.
 - **Android:** Native ARM64 app for Android 10 and later, with touch-friendly portrait and landscape layouts.
 
-Android does not currently support changing the downloads folder, selecting files for uploads or playlist covers, Chromecast, or the system tray.
+Android does not currently support changing the downloads folder, selecting files for uploads or playlist covers, or Chromecast.
 
 ## Install
 
-### Windows, macOS, and Linux
-
-Get the installer or portable package from [the latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Linux packages and platform-specific notes are listed on the release page.
-
-### Android
-
-The Android app requires Android 10 or later on an ARM64 device. Build the APK using [`android/README.md`](android/README.md), then install it from the repository root:
-
-```powershell
-adb install -r ".\android\app\build\outputs\apk\debug\app-debug.apk"
-```
-
-Enable USB debugging, keep the device unlocked, and accept its authorization prompt. The command also updates an existing installation.
+Download the APK from [the latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). It requires Android 10 or later on an ARM64 device.
 
 ## Get started
 
@@ -67,55 +54,7 @@ See [Privacy](PRIVACY.md) for what services the app connects to and why. Update 
 
 ## Build from source
 
-Install the [Rust toolchain](https://rustup.rs/), clone the repository, and build for your platform:
-
-```sh
-git clone https://github.com/grapedjuice/ytm-rs.git
-cd ytm-rs
-```
-
-### Windows
-
-Install the MSVC C++ build tools, then run:
-
-```powershell
-cargo build --release
-```
-
-The executable is `target\release\ytm-rs.exe`.
-
-### Linux
-
-On Debian or Ubuntu, install the native build dependencies and compile:
-
-```sh
-sudo apt install build-essential pkg-config perl libasound2-dev libgtk-3-dev \
-  libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
-cargo build --release
-```
-
-The executable is `target/release/ytm-rs`.
-
-### macOS
-
-Install the Xcode command line tools with `xcode-select --install`, then build and create the app bundle:
-
-```sh
-cargo build --release
-sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release
-```
-
-### Android
-
-Install the Android SDK, NDK `27.1.12297006`, the Rust `aarch64-linux-android` target, and LLVM with `libclang` under `%ProgramFiles%\LLVM`. Set `ANDROID_HOME` to your SDK directory. See [`android/README.md`](android/README.md) for setup details.
-
-```powershell
-rustup target add aarch64-linux-android
-Set-Location android
-.\gradlew.bat assembleDebug
-```
-
-The APK is at `android\app\build\outputs\apk\debug\app-debug.apk`.
+See the [Android build guide](android/README.md) for SDK requirements and APK build instructions.
 
 ### Optional integrations
 
